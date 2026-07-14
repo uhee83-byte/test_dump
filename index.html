@@ -660,6 +660,8 @@ function finish(quit) {
   const minutes = elapsedMs / 60000;
   const times = G.log.filter(e => e.q === undefined).map(e => e.ms).filter(x => x > 0 && x < 30000);
   const med = median(times);
+  // active time: what the tester actually spent choosing (idle tabs don't count)
+  const activeMin = G.log.reduce((s, e) => s + Math.min(e.ms || 0, 30000), 0) / 60000;
   const probes = G.log.filter(e => e.probe);
   const consistent = probes.filter(e => e.consistent).length;
   const r = ranking();
@@ -681,7 +683,7 @@ function finish(quit) {
     `${G.choice} choices in ${minutes.toFixed(1)} minutes`;
 
   const tiles = [
-    ["Round time", minutes.toFixed(1) + " min", quit ? "ended early" : "full round"],
+    ["Time choosing", activeMin.toFixed(1) + " min", (quit ? "ended early · " : "") + minutes.toFixed(1) + " min wall clock"],
     ["Choices made", G.choice, "of ~" + CFG.estTotal + " expected"],
     ["Median decision", (med / 1000).toFixed(1) + " s", "per pair"],
   ];
@@ -703,7 +705,7 @@ function finish(quit) {
   const blob = {
     v: 1, app: "closer-prototype", tester: G.tester || "anonymous", pool: G.pool,
     finishedAt: new Date().toISOString(), quit,
-    choices: G.choice, minutes: +minutes.toFixed(2), medianSec: +(med / 1000).toFixed(2),
+    choices: G.choice, minutes: +minutes.toFixed(2), activeMin: +activeMin.toFixed(2), medianSec: +(med / 1000).toFixed(2),
     probes: { shown: probes.length, consistent },
     top10: top10.map(i => G.profiles[i].id),
     checkins: G.log.filter(e => e.q !== undefined).map(e => [QUESTIONS[e.q][e.pick], e.ms]),
@@ -711,7 +713,10 @@ function finish(quit) {
   };
   document.getElementById("results").value = JSON.stringify(blob);
   try { localStorage.setItem(LS_RESULTS, JSON.stringify(blob)); } catch (e) {}
-  submitResults(JSON.stringify(blob), setSendStatus);
+  submitResults(JSON.stringify(blob), ok => {
+    setSendStatus(ok);
+    if (ok) try { localStorage.setItem("closer-proto-sent", blob.finishedAt); } catch (e) {}
+  });
 }
 
 /* ---------- wiring ---------- */
@@ -793,7 +798,18 @@ try {
       document.getElementById("doneTitle").textContent = "Your saved results";
       document.getElementById("doneSub").textContent = "Copied from this device's storage — ready to send.";
       document.getElementById("results").value = lastResults;
-      submitResults(lastResults, setSendStatus);
+      let alreadySent = false;
+      try { alreadySent = JSON.parse(lastResults).finishedAt === localStorage.getItem("closer-proto-sent"); } catch (e) {}
+      if (alreadySent) {
+        const el = document.getElementById("sendStatus");
+        el.textContent = "✓ These results were already sent — use “Send results” only if asked to resend.";
+        el.style.color = "var(--muted)";
+      } else {
+        submitResults(lastResults, ok => {
+          setSendStatus(ok);
+          if (ok) try { localStorage.setItem("closer-proto-sent", JSON.parse(lastResults).finishedAt); } catch (e) {}
+        });
+      }
     });
   }
 } catch (e) {}
